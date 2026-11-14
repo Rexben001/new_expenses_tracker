@@ -467,73 +467,179 @@ function buildAvailability(
   selection: { size?: string; length?: string } = {},
 ) {
   const from = toAmsterdamDateKey(today);
-  const bookingCutoff = new Date(today.getTime() + 24 * 60 * 60 * 1000);
 
-  const cutoffMinutes = toAmsterdamTimeMinutes(bookingCutoff);
-  const to = toDateKey(addMonths(
-    new Date(`${from}T12:00:00.000Z`),
-    publicBookingRules.availability.calendarMonthsShown - 1,
-  ));
+  // Customers must book at least 24 hours in advance
+  const bookingCutoff = new Date(
+    today.getTime() +
+    publicBookingRules.availability.noBooking * 60 * 60 * 1000,
+  );
+
+  const to = toDateKey(
+    addMonths(
+      new Date(`${from}T12:00:00.000Z`),
+      publicBookingRules.availability.calendarMonthsShown - 1,
+    ),
+  );
+
   const dates = new Map<string, CalendarRecord[]>();
   const cursor = new Date(`${from}T12:00:00.000Z`);
   const finalDate = new Date(`${to}T12:00:00.000Z`);
+
   while (cursor <= finalDate) {
-    if (publicBookingRules.availability.defaultAvailableWeekdays.includes(cursor.getUTCDay() as 0 | 6)) {
+    if (
+      publicBookingRules.availability.defaultAvailableWeekdays.includes(
+        cursor.getUTCDay() as 0 | 6,
+      )
+    ) {
       dates.set(toDateKey(cursor), []);
     }
+
     cursor.setUTCDate(cursor.getUTCDate() + 1);
   }
+
   for (const entry of entries) {
     if (!entry.date || entry.date < from || entry.date > to) continue;
-    dates.set(entry.date, [...(dates.get(entry.date) ?? []), entry]);
+
+    dates.set(entry.date, [
+      ...(dates.get(entry.date) ?? []),
+      entry,
+    ]);
   }
 
   return Array.from(dates.entries())
     .filter(([date, records]) => {
       const availability = latestAvailabilityRecord(records);
-      return availability ? availability.status === "available" : isWeekend(date);
+
+      return availability
+        ? availability.status === "available"
+        : isWeekend(date);
     })
     .map(([date, records]) => {
       const latestAvailability = latestAvailabilityRecord(records);
-      const availableRecords = latestAvailability?.status === "available" ? [latestAvailability] : [];
-      const bookedIntervals = records.flatMap((record) => {
-        if (record.status === "cancelled" || record.status === "rescheduled") return [];
-        const entryStart = record.status === "booked" ? record.startTime : undefined;
-        const entryDuration = record.durationMinutes ?? durationForStyle(record.hairStyleName) ?? durationForStyle(record.clients?.[0]?.hairStyle?.style) ?? publicBookingRules.appointments.legacyDurationFallbackMinutes;
-        const entryInterval = entryStart
-          ? [{ start: timeToMinutes(entryStart), end: record.endTime ? timeToMinutes(record.endTime) : timeToMinutes(entryStart) + entryDuration }]
+
+      const availableRecords =
+        latestAvailability?.status === "available"
+          ? [latestAvailability]
           : [];
-        const clientIntervals = (record.clients ?? []).flatMap((client) => {
-          if (!client.startTime) return [];
-          const duration = durationForStyle(client.hairStyle?.style) ?? record.durationMinutes ?? publicBookingRules.appointments.legacyDurationFallbackMinutes;
-          const start = timeToMinutes(client.startTime);
-          return [{ start, end: start + duration }];
-        });
+
+      const bookedIntervals = records.flatMap((record) => {
+        if (
+          record.status === "cancelled" ||
+          record.status === "rescheduled"
+        ) {
+          return [];
+        }
+
+        const entryStart =
+          record.status === "booked"
+            ? record.startTime
+            : undefined;
+
+        const entryDuration =
+          record.durationMinutes ??
+          durationForStyle(record.hairStyleName) ??
+          durationForStyle(record.clients?.[0]?.hairStyle?.style) ??
+          publicBookingRules.appointments.legacyDurationFallbackMinutes;
+
+        const entryInterval = entryStart
+          ? [{
+            start: timeToMinutes(entryStart),
+            end: record.endTime
+              ? timeToMinutes(record.endTime)
+              : timeToMinutes(entryStart) + entryDuration,
+          }]
+          : [];
+
+        const clientIntervals = (record.clients ?? []).flatMap(
+          (client) => {
+            if (!client.startTime) return [];
+
+            const duration =
+              durationForStyle(client.hairStyle?.style) ??
+              record.durationMinutes ??
+              publicBookingRules.appointments.legacyDurationFallbackMinutes;
+
+            const start = timeToMinutes(client.startTime);
+
+            return [{
+              start,
+              end: start + duration,
+            }];
+          },
+        );
+
         return [...entryInterval, ...clientIntervals];
       });
-      const windows = availableRecords.filter((record) => record.startTime || record.endTime);
+
+      const windows = availableRecords.filter(
+        (record) => record.startTime || record.endTime,
+      );
+
       const slots = defaultSlots(date).filter((slot) => {
         const start = timeToMinutes(slot);
 
-        if (date === from && start <= cutoffMinutes) {
+        // Block appointments starting less than 24 hours from now
+        const appointmentTime = amsterdamAppointmentInstant(date, slot);
+
+        if (appointmentTime.getTime() < bookingCutoff.getTime()) {
           return false;
         }
+
+        // Apply selection-specific latest start time
         const latestStart = latestStartTimeForSelection(selection);
-        if (latestStart && start > timeToMinutes(latestStart)) return false;
+
+        if (
+          latestStart &&
+          start > timeToMinutes(latestStart)
+        ) {
+          return false;
+        }
 
         const end = start + requestedDuration;
-        if (bookedIntervals.some((booked) => start < booked.end && end > booked.start)) return false;
-        if (!windows.length) return start <= timeToMinutes(publicBookingRules.availability.lastStartTime);
+
+        // Prevent overlapping bookings
+        if (
+          bookedIntervals.some(
+            (booked) =>
+              start < booked.end &&
+              end > booked.start,
+          )
+        ) {
+          return false;
+        }
+
+        // Apply default availability
+        if (!windows.length) {
+          return (
+            start <=
+            timeToMinutes(
+              publicBookingRules.availability.lastStartTime,
+            )
+          );
+        }
+
+        // Apply custom availability windows
         return windows.some((window) => {
-          const windowStart = timeToMinutes(window.startTime || publicBookingRules.availability.firstStartTime);
-          const windowEnd = timeToMinutes(window.endTime || publicBookingRules.availability.lastStartTime);
+          const windowStart = timeToMinutes(
+            window.startTime ||
+            publicBookingRules.availability.firstStartTime,
+          );
+
+          const windowEnd = timeToMinutes(
+            window.endTime ||
+            publicBookingRules.availability.lastStartTime,
+          );
+
           return start >= windowStart && start <= windowEnd;
         });
       });
+
       return { date, slots };
     })
     .filter(({ slots }) => slots.length > 0)
-    .sort((left, right) => left.date.localeCompare(right.date));
+    .sort((left, right) =>
+      left.date.localeCompare(right.date),
+    );
 }
 
 function latestStartTimeForSelection(selection: { size?: string; length?: string }) {
