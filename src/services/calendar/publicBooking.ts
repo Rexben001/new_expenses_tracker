@@ -45,6 +45,7 @@ export const publicBookingRules = {
     firstStartTime: "08:00",
     lastStartTime: "18:00",
     slotIntervalMinutes: 60,
+    noBooking: 24
   },
   changes: {
     minimumNoticeHours: 24,
@@ -71,27 +72,31 @@ export const publicBookingRules = {
 } as const;
 
 export const publicHairStyles: PublicHairStyle[] = [
-  { id: "knotless-styles", name: "Knotless / French Curl / Kinky / Marly", category: "Braids", style: "knotless", styleOptions: [
-    { value: "knotless", label: "Knotless" },
-    { value: "french curl", label: "French Curl" },
-    { value: "kinky", label: "Kinky" },
-    { value: "marly", label: "Marly" },
-  ], duration: 480, price: 40, priceLabel: "from €40", rowCounts: { smedium: 9, medium: 7, large: 6, jumbo: 4 }, durationBySelection: {
-    jumbo: { shoulder: 120, bra: 180, waist: 210 }, large: { shoulder: 180, bra: 270, waist: 300 }, medium: { shoulder: 300, bra: 360, waist: 420 }, smedium: { shoulder: 360, bra: 420, waist: 480 },
-  }, pricing: {
-    jumbo: { shoulder: 40, bra: 50, waist: 60 },
-    large: { shoulder: 45, bra: 55, waist: 65 },
-    medium: { shoulder: 50, bra: 60, waist: 75 },
-    smedium: { shoulder: 55, bra: 65, waist: 80 },
-  } },
-  { id: "boho-braids", name: "Boho Braids", category: "Braids", style: "boho", duration: 510, price: 50, priceLabel: "from €50", rowCounts: { smedium: 9, medium: 7, large: 6, jumbo: 4 }, durationBySelection: {
-    jumbo: { shoulder: 150, bra: 210, waist: 240 }, large: { shoulder: 210, bra: 300, waist: 330 }, medium: { shoulder: 330, bra: 390, waist: 450 }, smedium: { shoulder: 390, bra: 450, waist: 510 },
-  }, pricing: {
-    jumbo: { shoulder: 50, bra: 60, waist: 70 },
-    large: { shoulder: 55, bra: 65, waist: 75 },
-    medium: { shoulder: 60, bra: 70, waist: 85 },
-    smedium: { shoulder: 65, bra: 75, waist: 90 },
-  } },
+  {
+    id: "knotless-styles", name: "Knotless / French Curl / Kinky / Marly", category: "Braids", style: "knotless", styleOptions: [
+      { value: "knotless", label: "Knotless" },
+      { value: "french curl", label: "French Curl" },
+      { value: "kinky", label: "Kinky" },
+      { value: "marly", label: "Marly" },
+    ], duration: 480, price: 40, priceLabel: "from €40", rowCounts: { smedium: 9, medium: 7, large: 6, jumbo: 4 }, durationBySelection: {
+      jumbo: { shoulder: 120, bra: 180, waist: 210 }, large: { shoulder: 180, bra: 270, waist: 300 }, medium: { shoulder: 300, bra: 360, waist: 420 }, smedium: { shoulder: 360, bra: 420, waist: 480 },
+    }, pricing: {
+      jumbo: { shoulder: 40, bra: 50, waist: 60 },
+      large: { shoulder: 45, bra: 55, waist: 65 },
+      medium: { shoulder: 50, bra: 60, waist: 75 },
+      smedium: { shoulder: 55, bra: 65, waist: 80 },
+    }
+  },
+  {
+    id: "boho-braids", name: "Boho Braids", category: "Braids", style: "boho", duration: 510, price: 50, priceLabel: "from €50", rowCounts: { smedium: 9, medium: 7, large: 6, jumbo: 4 }, durationBySelection: {
+      jumbo: { shoulder: 150, bra: 210, waist: 240 }, large: { shoulder: 210, bra: 300, waist: 330 }, medium: { shoulder: 330, bra: 390, waist: 450 }, smedium: { shoulder: 390, bra: 450, waist: 510 },
+    }, pricing: {
+      jumbo: { shoulder: 50, bra: 60, waist: 70 },
+      large: { shoulder: 55, bra: 65, waist: 75 },
+      medium: { shoulder: 60, bra: 70, waist: 85 },
+      smedium: { shoulder: 65, bra: 75, waist: 90 },
+    }
+  },
   { id: "crochet", name: "Crochet", category: "Crochet", style: "crochet", duration: 180, price: 50, priceLabel: "€50" },
   { id: "sew-in-leave-out", name: "Sew-in — Leave Out", category: "Weave", style: "sew-in leave out", duration: 180, price: 50, priceLabel: "€50" },
   { id: "sew-in-flip-over", name: "Sew-in — Flip Over", category: "Weave", style: "sew-in flip over", duration: 180, price: 50, priceLabel: "€50" },
@@ -462,6 +467,9 @@ function buildAvailability(
   selection: { size?: string; length?: string } = {},
 ) {
   const from = toAmsterdamDateKey(today);
+  const bookingCutoff = new Date(today.getTime() + 24 * 60 * 60 * 1000);
+
+  const cutoffMinutes = toAmsterdamTimeMinutes(bookingCutoff);
   const to = toDateKey(addMonths(
     new Date(`${from}T12:00:00.000Z`),
     publicBookingRules.availability.calendarMonthsShown - 1,
@@ -506,8 +514,13 @@ function buildAvailability(
       const windows = availableRecords.filter((record) => record.startTime || record.endTime);
       const slots = defaultSlots(date).filter((slot) => {
         const start = timeToMinutes(slot);
+
+        if (date === from && start <= cutoffMinutes) {
+          return false;
+        }
         const latestStart = latestStartTimeForSelection(selection);
         if (latestStart && start > timeToMinutes(latestStart)) return false;
+
         const end = start + requestedDuration;
         if (bookedIntervals.some((booked) => start < booked.end && end > booked.start)) return false;
         if (!windows.length) return start <= timeToMinutes(publicBookingRules.availability.lastStartTime);
@@ -603,6 +616,21 @@ function toAmsterdamDateKey(date: Date) {
   }).formatToParts(date);
   const value = Object.fromEntries(parts.map((part) => [part.type, part.value]));
   return `${value.year}-${value.month}-${value.day}`;
+}
+
+function toAmsterdamTimeMinutes(date: Date) {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: publicBookingRules.timeZone,
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date);
+
+  const values = Object.fromEntries(
+    parts.map((part) => [part.type, part.value]),
+  );
+
+  return Number(values.hour) * 60 + Number(values.minute);
 }
 
 export const publicBookingInternals = { buildAvailability, defaultSlots, slotId };
