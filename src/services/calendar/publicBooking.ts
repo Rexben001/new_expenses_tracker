@@ -105,6 +105,12 @@ export const publicHairStyles: PublicHairStyle[] = [
   { id: "sew-in-flip-over", name: "Sew-in — Flip Over", category: "Weave", style: "sew-in flip over", duration: 180, price: 50, priceLabel: "€50" },
   { id: "jayda-wayda", name: "Jayda Wayda", category: "Style", style: "jayda wayda", duration: 180, price: 55, priceLabel: "€55" },
   { id: "stitch-braids", name: "Stitch Braids (6–10)", category: "Braids", style: "stitch braids", duration: 120, price: 30, priceLabel: "from €30", sizePricing: { "6": 30, "8": 40, "10": 40 } },
+  {
+    id: "natural hair", name: "Natural Hair Styles", category: "Natural Hair", style: "natural hair", duration: 180, price: 20, priceLabel: "€20", styleOptions: [
+      { value: "under-wig cornrows", label: "Underwig cornrows" },
+      { value: "natural hair braids", label: "Natural Hair braids" }
+    ]
+  }
 ];
 
 export const publicBookingExtras = [
