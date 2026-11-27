@@ -107,6 +107,67 @@ describe("public calendar booking", () => {
     expect(JSON.stringify(result)).not.toContain("private@example.com");
   });
 
+  test("returns only consented completed reviews with a sanitized public identity", async () => {
+    const publishedRatings = [5, 4, 3, 2, 1, 5, 4];
+    const published = publishedRatings.map((rating, index) => ({
+      PK: `USER#${userId}`,
+      SK: `CALENDAR#review-${index}`,
+      id: `review-${index}`,
+      date: "2026-10-20",
+      status: "booked",
+      startTime: "10:00",
+      completedAt: "2026-10-20T12:00:00.000Z",
+      feedbackSubmittedAt: `2026-10-${String(20 + index).padStart(2, "0")}T13:00:00.000Z`,
+      feedback: { rating, comment: `Review ${index}`, publishConsent: true },
+      hairStyleName: index === 6 ? "Boho Braids" : "Crochet",
+      clients: [{
+        name: index === 6 ? "Latest Client" : `Client ${index}`,
+        email: `private-${index}@example.com`,
+        startTime: "10:00",
+      }],
+    }));
+    const privateFeedback = {
+      ...published[0],
+      SK: "CALENDAR#private-review",
+      id: "private-review",
+      feedbackSubmittedAt: "2026-10-28T13:00:00.000Z",
+      feedback: { rating: 5, comment: "Do not publish", publishConsent: false },
+      clients: [{ name: "Secret Person", email: "secret@example.com", startTime: "10:00" }],
+    };
+    const incompleteFeedback = {
+      ...published[0],
+      SK: "CALENDAR#incomplete-review",
+      id: "incomplete-review",
+      completedAt: undefined,
+      feedbackSubmittedAt: "2026-10-29T13:00:00.000Z",
+      feedback: { rating: 5, comment: "Not completed", publishConsent: true },
+    };
+    const { dbService } = makeDb([...published, privateFeedback, incompleteFeedback]);
+
+    const result = body(await getPublicBookingAvailability({
+      dbService,
+      userId,
+      today: new Date("2026-10-30T12:00:00.000Z"),
+    }));
+
+    expect(result.reviews).toEqual(expect.objectContaining({
+      total: 7,
+      averageRating: 3.4,
+      items: expect.any(Array),
+    }));
+    expect(result.reviews.items).toHaveLength(6);
+    expect(result.reviews.items[0]).toEqual({
+      rating: 4,
+      comment: "Review 6",
+      displayName: "Latest C.",
+      hairStyleName: "Boho Braids",
+    });
+    expect(JSON.stringify(result.reviews)).not.toContain("example.com");
+    expect(JSON.stringify(result.reviews)).not.toContain("Do not publish");
+    expect(JSON.stringify(result.reviews)).not.toContain("Secret Person");
+    expect(JSON.stringify(result.reviews)).not.toContain("submittedAt");
+  });
+
   test("creates a booked calendar entry for the selected slot", async () => {
     const { dbService, items } = makeDb([available()]);
     const response = await createPublicBooking({
@@ -496,7 +557,7 @@ describe("public calendar booking", () => {
       dbService,
       userId,
       now: new Date("2026-10-25T13:00:00.000Z"),
-      body: JSON.stringify({ action: "feedback", manageToken, rating: 5, comment: "Loved it" }),
+      body: JSON.stringify({ action: "feedback", manageToken, rating: 5, comment: "Loved it", publishConsent: true }),
     }));
 
     expect(response.feedbackSubmitted).toBe(true);
@@ -504,7 +565,41 @@ describe("public calendar booking", () => {
       { PK: booking.PK, SK: booking.SK },
       expect.stringContaining("feedback"),
       expect.objectContaining({ "#feedback": "feedback" }),
-      expect.objectContaining({ ":feedback": { rating: 5, comment: "Loved it" } }),
+      expect.objectContaining({ ":feedback": { rating: 5, comment: "Loved it", publishConsent: true } }),
+    );
+  });
+
+  test("keeps feedback private when publication consent is omitted", async () => {
+    const manageToken = "77777777-7777-4777-8777-777777777777";
+    const booking = {
+      PK: `USER#${userId}`,
+      SK: "CALENDAR#private-feedback-default",
+      id: "private-feedback-default",
+      date: "2026-10-25",
+      status: "booked",
+      startTime: "10:00",
+      hairStyleName: "Crochet",
+      confirmationCode: "PBD-2026C47",
+      manageToken,
+      completedAt: "2026-10-25T12:00:00.000Z",
+      clients: [{ name: "Private Client", startTime: "10:00", hairStyle: { style: "crochet" } }],
+    };
+    const { dbService } = makeDb([booking]);
+
+    await managePublicBooking({
+      dbService,
+      userId,
+      now: new Date("2026-10-25T13:00:00.000Z"),
+      body: JSON.stringify({ action: "feedback", manageToken, rating: 4, comment: "Keep this private" }),
+    });
+
+    expect(dbService.updateItem).toHaveBeenCalledWith(
+      { PK: booking.PK, SK: booking.SK },
+      expect.stringContaining("feedback"),
+      expect.objectContaining({ "#feedback": "feedback" }),
+      expect.objectContaining({
+        ":feedback": { rating: 4, comment: "Keep this private", publishConsent: false },
+      }),
     );
   });
 });

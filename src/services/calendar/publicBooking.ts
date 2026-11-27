@@ -69,6 +69,9 @@ export const publicBookingRules = {
     appointmentAddress: "Marstraat 50, 1363 VS, Almere Poort",
     feedbackMaximumCharacters: 1000,
   },
+  reviews: {
+    maximumDisplayed: 6,
+  },
 } as const;
 
 export const publicHairStyles: PublicHairStyle[] = [
@@ -153,6 +156,7 @@ const ManageBookingRequestSchema = z.discriminatedUnion("action", [
     manageToken: z.string().uuid(),
     rating: z.number().int().min(1).max(5),
     comment: z.string().trim().max(publicBookingRules.communications.feedbackMaximumCharacters).optional().default(""),
+    publishConsent: z.boolean().optional().default(false),
   }),
   z.object({
     action: z.literal("reschedule"),
@@ -166,7 +170,7 @@ type CalendarRecord = {
   id?: string;
   date?: string;
   status?: "available" | "booked" | "unavailable" | "cancelled" | "rescheduled";
-  clients?: Array<{ startTime?: string; hairStyle?: { style?: string; size?: string; length?: string } }>;
+  clients?: Array<{ name?: string; startTime?: string; hairStyle?: { style?: string; size?: string; length?: string } }>;
   startTime?: string;
   endTime?: string;
   durationMinutes?: number;
@@ -175,9 +179,57 @@ type CalendarRecord = {
   confirmationCode?: string;
   updatedAt?: string;
   completedAt?: string;
+  feedback?: { rating?: number; comment?: string; publishConsent?: boolean };
+  feedbackSubmittedAt?: string;
   PK?: string;
   SK?: string;
 };
+
+function publicDisplayName(name?: string) {
+  const parts = name?.trim().split(/\s+/).filter(Boolean) ?? [];
+  if (!parts.length) return "Verified client";
+  if (parts.length === 1) return parts[0];
+  const lastName = parts[parts.length - 1];
+  const lastInitial = Array.from(lastName)[0]?.toLocaleUpperCase("en-NL");
+  return lastInitial ? `${parts[0]} ${lastInitial}.` : parts[0];
+}
+
+function buildPublicReviewFeed(entries: CalendarRecord[]) {
+  const published = entries.flatMap((entry) => {
+    const rating = entry.feedback?.rating;
+    if (
+      entry.status !== "booked" ||
+      !entry.completedAt ||
+      entry.feedback?.publishConsent !== true ||
+      !Number.isInteger(rating) ||
+      (rating as number) < 1 ||
+      (rating as number) > 5
+    ) {
+      return [];
+    }
+
+    return [{
+      rating: rating as number,
+      comment: typeof entry.feedback.comment === "string" ? entry.feedback.comment : "",
+      displayName: publicDisplayName(entry.clients?.[0]?.name),
+      hairStyleName: entry.hairStyleName || "Hair appointment",
+      submittedAt: entry.feedbackSubmittedAt || "",
+    }];
+  }).sort((left, right) => right.submittedAt.localeCompare(left.submittedAt));
+
+  const total = published.length;
+  const averageRating = total
+    ? Math.round((published.reduce((sum, review) => sum + review.rating, 0) / total) * 10) / 10
+    : null;
+
+  return {
+    items: published
+      .slice(0, publicBookingRules.reviews.maximumDisplayed)
+      .map(({ submittedAt: _submittedAt, ...review }) => review),
+    total,
+    averageRating,
+  };
+}
 
 export async function getPublicBookingAvailability({
   dbService,
@@ -202,6 +254,7 @@ export async function getPublicBookingAvailability({
   return successResponse({
     hairStyles: publicHairStyles,
     extras: publicBookingExtras,
+    reviews: buildPublicReviewFeed(entries),
     availability: buildAvailability(
       entries,
       today,
@@ -351,7 +404,11 @@ export async function managePublicBooking({
         "#updatedAt": "updatedAt",
       },
       {
-        ":feedback": { rating: request.rating, comment: request.comment },
+        ":feedback": {
+          rating: request.rating,
+          comment: request.comment,
+          publishConsent: request.publishConsent,
+        },
         ":feedbackSubmittedAt": now.toISOString(),
         ":updatedAt": now.toISOString(),
       },
