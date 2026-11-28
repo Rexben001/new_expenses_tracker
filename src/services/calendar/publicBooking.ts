@@ -109,7 +109,10 @@ export const publicHairStyles: PublicHairStyle[] = [
     id: "natural hair", name: "Natural Hair Styles", category: "Natural Hair", style: "natural hair", duration: 180, price: 20, priceLabel: "€20", styleOptions: [
       { value: "under-wig cornrows", label: "Underwig cornrows" },
       { value: "natural hair braids", label: "Natural Hair braids" }
-    ]
+    ],
+    pricing: {
+      naturalBraids: {full: 20},
+    }
   }
 ];
 
