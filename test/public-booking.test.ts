@@ -222,6 +222,39 @@ describe("public calendar booking", () => {
     ]));
   });
 
+  test("books Natural Hair braids without braid size and length", async () => {
+    const { dbService, items } = makeDb([available()]);
+
+    const response = await createPublicBooking({
+      dbService,
+      userId,
+      now: new Date("2026-10-24T12:00:00.000Z"),
+      body: JSON.stringify({
+        requestId: "77777777-7777-4777-8777-777777777777",
+        date: "2026-10-25",
+        time: "13:00",
+        hairStyleId: "natural hair",
+        hairStyle: { style: "natural hair braids" },
+        client: {
+          name: "Nia Client",
+          email: "nia@example.com",
+          phone: "+31612345678",
+        },
+      }),
+    });
+
+    expect(response.statusCode).toBe(201);
+    expect(Array.from(items.values())).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        clients: [expect.objectContaining({
+          hairStyle: { style: "natural hair braids" },
+          basePrice: 20,
+          price: 20,
+        })],
+      }),
+    ]));
+  });
+
   test("rejects a slot already present in calendar", async () => {
     const { dbService } = makeDb([
       available(),
