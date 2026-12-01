@@ -31,8 +31,8 @@ export const latestStartTimeBySelection: Record<
   ConfigurableBraidSize,
   Record<ConfigurableBraidLength, string>
 > = {
-  smedium: { shoulder: "11:00", bra: "11:00", waist: "11:00" },
-  medium: { shoulder: "12:00", bra: "12:00", waist: "12:00" },
+  smedium: { shoulder: "10:00", bra: "10:00", waist: "10:00" },
+  medium: { shoulder: "10:00", bra: "10:00", waist: "10:00" },
   large: { shoulder: "18:00", bra: "18:00", waist: "18:00" },
   jumbo: { shoulder: "18:00", bra: "18:00", waist: "18:00" },
 };

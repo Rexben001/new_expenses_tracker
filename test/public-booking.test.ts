@@ -97,13 +97,15 @@ describe("public calendar booking", () => {
       { id: "curls-at-tip", name: "Curls at the tip", price: 5 },
     ]));
     expect(result.availability).toEqual(expect.arrayContaining([
-      expect.objectContaining({ date: "2026-10-24" }),
       expect.objectContaining({ date: "2026-10-25" }),
       { date: "2026-10-27", slots: ["08:00", "09:00", "10:00", "14:00", "15:00", "16:00", "17:00", "18:00"] },
     ]));
     expect(result.availability).not.toEqual(expect.arrayContaining([
+      expect.objectContaining({ date: "2026-10-24" }),
       expect.objectContaining({ date: "2027-01-25" }),
     ]));
+    expect(result.availability.find((item: any) => item.date === "2026-10-25").slots)
+      .toEqual(["13:00", "14:00", "15:00", "16:00", "17:00", "18:00"]);
     expect(JSON.stringify(result)).not.toContain("private@example.com");
   });
 
@@ -173,7 +175,7 @@ describe("public calendar booking", () => {
     const response = await createPublicBooking({
       dbService,
       userId,
-      now: new Date("2026-10-24T12:00:00.000Z"),
+      now: new Date("2026-10-23T12:00:00.000Z"),
       body: JSON.stringify({
         requestId: "11111111-1111-4111-8111-111111111111",
         date: "2026-10-25",
@@ -430,7 +432,7 @@ describe("public calendar booking", () => {
       hairStyleId: "boho-braids",
       size: "jumbo",
       length: "shoulder",
-      today: new Date("2026-10-30T12:00:00.000Z"),
+      today: new Date("2026-10-29T12:00:00.000Z"),
     });
 
     expect(body(response).availability).toEqual(expect.arrayContaining([
@@ -468,12 +470,12 @@ describe("public calendar booking", () => {
   });
 
   test.each([
-    { size: "smedium", length: "shoulder", latestStart: "11:00" },
-    { size: "smedium", length: "bra", latestStart: "11:00" },
-    { size: "smedium", length: "waist", latestStart: "11:00" },
-    { size: "medium", length: "shoulder", latestStart: "12:00" },
-    { size: "medium", length: "bra", latestStart: "12:00" },
-    { size: "medium", length: "waist", latestStart: "12:00" },
+    { size: "smedium", length: "shoulder", latestStart: "10:00" },
+    { size: "smedium", length: "bra", latestStart: "10:00" },
+    { size: "smedium", length: "waist", latestStart: "10:00" },
+    { size: "medium", length: "shoulder", latestStart: "10:00" },
+    { size: "medium", length: "bra", latestStart: "10:00" },
+    { size: "medium", length: "waist", latestStart: "10:00" },
     { size: "large", length: "shoulder", latestStart: "18:00" },
     { size: "large", length: "bra", latestStart: "18:00" },
     { size: "large", length: "waist", latestStart: "18:00" },
@@ -488,7 +490,7 @@ describe("public calendar booking", () => {
       hairStyleId: "knotless-styles",
       size,
       length,
-      today: new Date("2026-10-30T12:00:00.000Z"),
+      today: new Date("2026-10-29T12:00:00.000Z"),
     })).availability.find((item: any) => item.date === "2026-10-31");
 
     expect(result.slots[result.slots.length - 1]).toBe(latestStart);
