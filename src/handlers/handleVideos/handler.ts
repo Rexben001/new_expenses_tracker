@@ -35,20 +35,6 @@ type VideoListItem = {
   downloadUrl: string;
 };
 
-const SUPPORTED_VIDEO_CONTENT_TYPES = new Set(["video/mp4", "video/quicktime"]);
-const SUPPORTED_VIDEO_EXTENSIONS = new Set([
-  ".mov",
-  ".mp4",
-  ".m4v",
-  ".avi",
-  ".mkv",
-  ".3gp",
-  ".3gpp",
-  ".mts",
-  ".m2ts",
-  ".hevc",
-]);
-
 export const makeHandler = ({ s3Client }: { s3Client: S3Client }) => {
   return async (event: APIGatewayEvent, context: Context) => {
     const logger = createInvocationLogger(context, {
@@ -92,12 +78,7 @@ export const makeHandler = ({ s3Client }: { s3Client: S3Client }) => {
 
 async function handleCreateUploadUrl(event: APIGatewayEvent, s3Client: S3Client) {
   const body = parseBody<VideoUploadUrlRequestBody>(event.body);
-  const contentType =
-    normalizeContentType(body.contentType) ?? contentTypeFromFileName(body.fileName);
-
-  if (!contentType) {
-    throw new HttpError("Only .mov and .mp4 videos are allowed.", 400);
-  }
+  const contentType = normalizeContentType(body.contentType) ?? "application/octet-stream";
 
   const bucketName = requireEnv(
     "VIDEO_UPLOAD_BUCKET_NAME",
@@ -108,8 +89,9 @@ async function handleCreateUploadUrl(event: APIGatewayEvent, s3Client: S3Client)
   const prefix = normalizeAllowedPrefix(body.folder, rootPrefix);
   const sessionPart = sanitizePrefix(body.sessionId) || "default";
   const baseName = baseNameFromFileName(body.fileName);
-  const extension = extensionFromContentType(contentType);
-  const key = `${prefix}/${sessionPart}/${Date.now()}-${randomUUID()}-${baseName}.${extension}`;
+  const extension = extensionFromFileName(body.fileName);
+  const objectName = `${Date.now()}-${randomUUID()}-${baseName}${extension}`;
+  const key = joinKey(prefix, sessionPart, objectName);
 
   const uploadUrl = await getSignedUrl(
     s3Client,
@@ -134,11 +116,10 @@ async function handleCreateUploadUrl(event: APIGatewayEvent, s3Client: S3Client)
 }
 
 async function handleListVideos(event: APIGatewayEvent, s3Client: S3Client) {
-  const bucketName = requireEnv(
-    "VIDEO_UPLOAD_BUCKET_NAME",
-    process.env.VIDEO_UPLOAD_BUCKET_NAME
-  );
-  const rootPrefix = getRootPrefix("VIDEO_LIBRARY_PREFIX");
+  const bucketName = getLibraryBucket(event.queryStringParameters?.bucket);
+  const rootPrefix = bucketName === process.env.VIDEO_UPLOAD_BUCKET_NAME
+    ? getRootPrefix("VIDEO_LIBRARY_PREFIX")
+    : "";
   const prefix = normalizeAllowedPrefix(event.queryStringParameters?.prefix, rootPrefix);
   const urlExpiresSeconds = parseExpiresIn(
     process.env.VIDEO_LIBRARY_URL_EXPIRES_SECONDS
@@ -149,7 +130,7 @@ async function handleListVideos(event: APIGatewayEvent, s3Client: S3Client) {
   const listResult = await s3Client.send(
     new ListObjectsV2Command({
       Bucket: bucketName,
-      Prefix: `${prefix}/`,
+      Prefix: prefix ? `${prefix}/` : undefined,
       MaxKeys: limit,
       ContinuationToken: cursor,
     })
@@ -157,7 +138,7 @@ async function handleListVideos(event: APIGatewayEvent, s3Client: S3Client) {
 
   const objects = (listResult.Contents ?? []).filter((entry) => {
     if (!entry.Key || entry.Key.endsWith("/")) return false;
-    return isVideoKey(entry.Key);
+    return true;
   });
 
   const items: VideoListItem[] = await Promise.all(
@@ -224,7 +205,7 @@ async function handleListFolders(event: APIGatewayEvent, s3Client: S3Client) {
     );
 
     for (const entry of listResult.Contents ?? []) {
-      if (!entry.Key || entry.Key.endsWith("/") || !isVideoKey(entry.Key)) {
+      if (!entry.Key || entry.Key.endsWith("/")) {
         continue;
       }
 
@@ -249,11 +230,10 @@ async function handleListFolders(event: APIGatewayEvent, s3Client: S3Client) {
 }
 
 async function handleDeleteVideos(event: APIGatewayEvent, s3Client: S3Client) {
-  const bucketName = requireEnv(
-    "VIDEO_UPLOAD_BUCKET_NAME",
-    process.env.VIDEO_UPLOAD_BUCKET_NAME
-  );
-  const rootPrefix = getRootPrefix("VIDEO_LIBRARY_PREFIX");
+  const bucketName = getLibraryBucket(event.queryStringParameters?.bucket);
+  const rootPrefix = bucketName === process.env.VIDEO_UPLOAD_BUCKET_NAME
+    ? getRootPrefix("VIDEO_LIBRARY_PREFIX")
+    : "";
   const prefix = normalizeAllowedPrefix(event.queryStringParameters?.prefix, rootPrefix);
   const body = parseBody<DeleteVideosRequestBody>(event.body);
   const keys = Array.isArray(body.keys) ? body.keys : [];
@@ -266,11 +246,6 @@ async function handleDeleteVideos(event: APIGatewayEvent, s3Client: S3Client) {
   const invalidPrefixKeys = uniqueKeys.filter((key) => !isKeyInPrefix(key, prefix));
   if (invalidPrefixKeys.length) {
     throw new HttpError("Some keys are outside the allowed prefix.", 400);
-  }
-
-  const invalidVideoKeys = uniqueKeys.filter((key) => !isVideoKey(key));
-  if (invalidVideoKeys.length) {
-    throw new HttpError("Some keys are not recognized as video files.", 400);
   }
 
   const deletedKeys: string[] = [];
@@ -324,13 +299,26 @@ function requireEnv(name: string, value: string | undefined) {
   return value;
 }
 
+function getLibraryBucket(requestedBucket: string | undefined) {
+  const uploadBucket = requireEnv("VIDEO_UPLOAD_BUCKET_NAME", process.env.VIDEO_UPLOAD_BUCKET_NAME);
+  const buckets = (process.env.VIDEO_LIBRARY_BUCKETS ?? uploadBucket)
+    .split(",")
+    .map((bucket) => bucket.trim())
+    .filter(Boolean);
+  const bucket = requestedBucket?.trim() || uploadBucket;
+  if (!buckets.includes(bucket)) {
+    throw new HttpError("Bucket is not available in this library.", 400);
+  }
+  return bucket;
+}
+
 function getRootPrefix(envName: "VIDEO_UPLOAD_PREFIX" | "VIDEO_LIBRARY_PREFIX") {
-  return sanitizePrefix(process.env[envName] ?? "iphone-videos") || "iphone-videos";
+  return sanitizePrefix(process.env[envName]);
 }
 
 function normalizeAllowedPrefix(input: string | undefined | null, rootPrefix: string) {
   const prefix = sanitizePrefix(input) || rootPrefix;
-  if (prefix === rootPrefix || prefix.startsWith(`${rootPrefix}/`)) {
+  if (!rootPrefix || prefix === rootPrefix || prefix.startsWith(`${rootPrefix}/`)) {
     return prefix;
   }
 
@@ -345,21 +333,9 @@ function parseExpiresIn(input: string | undefined) {
 
 function normalizeContentType(input: string | undefined) {
   const normalized = input?.trim().toLowerCase().split(";")[0].trim();
-  if (!normalized || !SUPPORTED_VIDEO_CONTENT_TYPES.has(normalized)) return null;
-  return normalized;
-}
-
-function contentTypeFromFileName(fileName: string | undefined) {
-  const lower = String(fileName ?? "").trim().toLowerCase();
-  if (lower.endsWith(".mp4")) return "video/mp4";
-  if (lower.endsWith(".mov") || lower.endsWith(".qt")) return "video/quicktime";
-  return null;
-}
-
-function extensionFromContentType(contentType: string) {
-  if (contentType === "video/mp4") return "mp4";
-  if (contentType === "video/quicktime") return "mov";
-  return "bin";
+  return normalized && /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/.test(normalized)
+    ? normalized
+    : null;
 }
 
 function sanitizePrefix(value: string | undefined | null) {
@@ -390,21 +366,17 @@ function baseNameFromFileName(fileName: string | undefined) {
     .replace(/-+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 64);
-  return safe || "iphone-video";
+  return safe || "media";
 }
 
-function extensionOfKey(key: string) {
-  const lower = key.toLowerCase();
-  const extensionIndex = lower.lastIndexOf(".");
-  return extensionIndex < 0 ? "" : lower.slice(extensionIndex);
-}
-
-function isVideoKey(key: string) {
-  return SUPPORTED_VIDEO_EXTENSIONS.has(extensionOfKey(key));
+function extensionFromFileName(fileName: string | undefined) {
+  const rawName = String(fileName ?? "").trim().split(/[\\/]/).pop() ?? "";
+  const extension = rawName.match(/(\.[a-zA-Z0-9]{1,16})$/)?.[1] ?? "";
+  return extension.toLowerCase();
 }
 
 function isKeyInPrefix(key: string, prefix: string) {
-  return key === prefix || key.startsWith(`${prefix}/`);
+  return !prefix || key === prefix || key.startsWith(`${prefix}/`);
 }
 
 function parseLimit(input: string | undefined) {
@@ -428,17 +400,23 @@ function folderPrefixesFromKey(key: string, rootPrefix: string) {
   const normalizedKey = normalizeKey(key);
   if (!normalizedKey || !isKeyInPrefix(normalizedKey, rootPrefix)) return [];
 
-  const relative = normalizedKey.slice(rootPrefix.length + 1);
+  const relative = rootPrefix
+    ? normalizedKey.slice(rootPrefix.length + 1)
+    : normalizedKey;
   const segments = relative.split("/").filter(Boolean);
   if (segments.length <= 1) return [];
 
   const folders: string[] = [];
   let current = rootPrefix;
   for (let index = 0; index < segments.length - 1; index += 1) {
-    current = `${current}/${segments[index]}`;
+    current = current ? `${current}/${segments[index]}` : segments[index];
     folders.push(current);
   }
   return folders;
+}
+
+function joinKey(...parts: string[]) {
+  return parts.filter(Boolean).join("/");
 }
 
 function chunkArray<T>(items: T[], chunkSize: number) {

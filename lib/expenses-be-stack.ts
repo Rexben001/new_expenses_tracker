@@ -34,6 +34,7 @@ import {
 const IPHONE_VIDEO_BUCKET_NAME =
   "awsnewsagentstack-iphonevideobucket977048a4-v9ijkwtg6evz";
 const IPHONE_VIDEO_PREFIX = "iphone-videos";
+const DOLLY_MEDIA_BUCKET_NAME = "dolly-2017";
 const ADMIN_EMAILS = [
   "rexben.rb@gmail.com",
   "hello@benjaminajewole.com",
@@ -322,6 +323,7 @@ export class ExpensesBeStack extends cdk.Stack {
         VIDEO_UPLOAD_BUCKET_NAME: IPHONE_VIDEO_BUCKET_NAME,
         VIDEO_UPLOAD_PREFIX: IPHONE_VIDEO_PREFIX,
         VIDEO_LIBRARY_PREFIX: IPHONE_VIDEO_PREFIX,
+        VIDEO_LIBRARY_BUCKETS: `${IPHONE_VIDEO_BUCKET_NAME},${DOLLY_MEDIA_BUCKET_NAME}`,
         VIDEO_UPLOAD_URL_EXPIRES_SECONDS: "900",
         VIDEO_LIBRARY_URL_EXPIRES_SECONDS: "900",
         ADMIN_EMAILS,
@@ -357,13 +359,13 @@ export class ExpensesBeStack extends cdk.Stack {
     handleVideosLambda.addToRolePolicy(
       new PolicyStatement({
         actions: ["s3:ListBucket"],
-        resources: [`arn:aws:s3:::${IPHONE_VIDEO_BUCKET_NAME}`],
+        resources: [
+          `arn:aws:s3:::${IPHONE_VIDEO_BUCKET_NAME}`,
+          `arn:aws:s3:::${DOLLY_MEDIA_BUCKET_NAME}`,
+        ],
         conditions: {
           StringLike: {
-            "s3:prefix": [
-              IPHONE_VIDEO_PREFIX,
-              `${IPHONE_VIDEO_PREFIX}/*`,
-            ],
+            "s3:prefix": [IPHONE_VIDEO_PREFIX, `${IPHONE_VIDEO_PREFIX}/*`, "*"],
           },
         },
       })
